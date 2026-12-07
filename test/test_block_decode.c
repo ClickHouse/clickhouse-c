@@ -1114,7 +1114,7 @@ static void test_type_parse_numeric_bounds(void) {
         "FixedString(16777215)",                  /* CHC_MAX_FIXEDSTRING_SIZE */
         "Enum8('a' = -128, 'b' = 127)",
         "Enum16('a' = -32768, 'b' = 32767)",
-        "Decimal(76, 76)",
+        "Decimal(153, 153)",
         "Decimal64(18)",
         "DateTime64(0)",
         "DateTime64(9)",
@@ -1153,7 +1153,8 @@ static void test_type_parse_numeric_bounds(void) {
         "Enum16('a' = 32768)",
         "Enum16('a' = -99999999999999999999)",
         "Decimal(0, 0)",
-        "Decimal(77, 0)",
+        "Decimal(154, 0)",
+        "Decimal512(154)",
         "Decimal(10, 11)",                        /* scale > precision */
         "Decimal(99999999999999999999, 0)",
         "Decimal32(10)",

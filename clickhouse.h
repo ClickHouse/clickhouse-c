@@ -183,15 +183,15 @@ void                 chc_in_free(chc_in *in);
 
 typedef enum chc_kind {
     CHC_VOID = 0,
-    CHC_INT8, CHC_INT16, CHC_INT32, CHC_INT64, CHC_INT128, CHC_INT256,
-    CHC_UINT8, CHC_UINT16, CHC_UINT32, CHC_UINT64, CHC_UINT128, CHC_UINT256,
+    CHC_INT8, CHC_INT16, CHC_INT32, CHC_INT64, CHC_INT128, CHC_INT256, CHC_INT512,
+    CHC_UINT8, CHC_UINT16, CHC_UINT32, CHC_UINT64, CHC_UINT128, CHC_UINT256, CHC_UINT512,
     CHC_FLOAT32, CHC_FLOAT64, CHC_BFLOAT16,
     CHC_BOOL,
     CHC_DATE, CHC_DATE32,
     CHC_DATETIME, CHC_DATETIME64,
     CHC_TIME, CHC_TIME64,
     CHC_STRING, CHC_FIXED_STRING,
-    CHC_DECIMAL32, CHC_DECIMAL64, CHC_DECIMAL128, CHC_DECIMAL256,
+    CHC_DECIMAL32, CHC_DECIMAL64, CHC_DECIMAL128, CHC_DECIMAL256, CHC_DECIMAL512,
     CHC_UUID, CHC_IPV4, CHC_IPV6,
     CHC_ENUM8, CHC_ENUM16,
     CHC_NULLABLE, CHC_ARRAY, CHC_TUPLE, CHC_MAP, CHC_NESTED,
@@ -1081,7 +1081,7 @@ struct chc_type {
 };
 
 static bool chc__kind_is_decimal(chc_kind k)
-{ return k == CHC_DECIMAL32 || k == CHC_DECIMAL64 || k == CHC_DECIMAL128 || k == CHC_DECIMAL256; }
+{ return k >= CHC_DECIMAL32 && k <= CHC_DECIMAL512; }
 static bool chc__kind_is_enum(chc_kind k)
 { return k == CHC_ENUM8 || k == CHC_ENUM16; }
 static bool chc__kind_has_tz(chc_kind k)
@@ -1169,18 +1169,16 @@ chc_type_agg_function(const chc_type *t, size_t *out_len)
     return has ? t->agg.func : NULL;
 }
 
+static const int chc__decimal_max_precision[] = { 9, 18, 38, 76, 153 };
+_Static_assert(sizeof chc__decimal_max_precision / sizeof *chc__decimal_max_precision
+               == CHC_DECIMAL512 - CHC_DECIMAL32 + 1, "decimal precision table size");
+
 int
 chc_type_decimal_precision(const chc_type *t)
 {
     if (!t || !chc__kind_is_decimal(t->kind)) return 0;
     if (t->decimal.precision) return t->decimal.precision;
-    switch (t->kind) {
-    case CHC_DECIMAL32:  return 9;
-    case CHC_DECIMAL64:  return 18;
-    case CHC_DECIMAL128: return 38;
-    case CHC_DECIMAL256: return 76;
-    default: CHC_UNREACHABLE();
-    }
+    return chc__decimal_max_precision[t->kind - CHC_DECIMAL32];
 }
 
 /* -------- type parser ---------- */
@@ -1322,65 +1320,68 @@ static const char chc__name_blob[] =
     "ervalNanosecondMultiLineStringIntervalQuarterLowCardinalityInter"
     "valSecondIntervalMinuteIntervalMonthMultiPolygonIntervalHourInte"
     "rvalWeekIntervalYearFixedStringIntervalDayDateTime64Decimal128De"
-    "cimal256Decimal32Decimal64BFloat16NullableUInt128UInt256Float32F"
-    "loat64NothingVariantDynamicUInt16UInt32UInt64Date32Enum16NestedO"
-    "bjectUInt8Enum8ArrayTuplePointBoolUUIDIPv4IPv6VoidRingJSONQBitMa"
-    "p";
+    "cimal256Decimal512Decimal32Decimal64BFloat16NullableUInt128UInt2"
+    "56UInt512Float32Float64NothingVariantDynamicUInt16UInt32UInt64Da"
+    "te32Enum16NestedObjectUInt8Enum8ArrayTuplePointBoolUUIDIPv4IPv6V"
+    "oidRingJSONQBitMap";
 static const struct chc__name_row chc__name_rows[] = {
-    {390,  4, CHC_INT8, CHC_INTERVAL_NONE},
-    {348,  5, CHC_INT16, CHC_INTERVAL_NONE},
-    {354,  5, CHC_INT32, CHC_INTERVAL_NONE},
-    {360,  5, CHC_INT64, CHC_INTERVAL_NONE},
-    {299,  6, CHC_INT128, CHC_INTERVAL_NONE},
-    {306,  6, CHC_INT256, CHC_INTERVAL_NONE},
-    {389,  5, CHC_UINT8, CHC_INTERVAL_NONE},
-    {347,  6, CHC_UINT16, CHC_INTERVAL_NONE},
-    {353,  6, CHC_UINT32, CHC_INTERVAL_NONE},
-    {359,  6, CHC_UINT64, CHC_INTERVAL_NONE},
-    {298,  7, CHC_UINT128, CHC_INTERVAL_NONE},
-    {305,  7, CHC_UINT256, CHC_INTERVAL_NONE},
-    {312,  7, CHC_FLOAT32, CHC_INTERVAL_NONE},
-    {319,  7, CHC_FLOAT64, CHC_INTERVAL_NONE},
-    {282,  8, CHC_BFLOAT16, CHC_INTERVAL_NONE},
-    {414,  4, CHC_BOOL, CHC_INTERVAL_NONE},
+    {407,  4, CHC_INT8, CHC_INTERVAL_NONE},
+    {365,  5, CHC_INT16, CHC_INTERVAL_NONE},
+    {371,  5, CHC_INT32, CHC_INTERVAL_NONE},
+    {377,  5, CHC_INT64, CHC_INTERVAL_NONE},
+    {309,  6, CHC_INT128, CHC_INTERVAL_NONE},
+    {316,  6, CHC_INT256, CHC_INTERVAL_NONE},
+    {323,  6, CHC_INT512, CHC_INTERVAL_NONE},
+    {406,  5, CHC_UINT8, CHC_INTERVAL_NONE},
+    {364,  6, CHC_UINT16, CHC_INTERVAL_NONE},
+    {370,  6, CHC_UINT32, CHC_INTERVAL_NONE},
+    {376,  6, CHC_UINT64, CHC_INTERVAL_NONE},
+    {308,  7, CHC_UINT128, CHC_INTERVAL_NONE},
+    {315,  7, CHC_UINT256, CHC_INTERVAL_NONE},
+    {322,  7, CHC_UINT512, CHC_INTERVAL_NONE},
+    {329,  7, CHC_FLOAT32, CHC_INTERVAL_NONE},
+    {336,  7, CHC_FLOAT64, CHC_INTERVAL_NONE},
+    {292,  8, CHC_BFLOAT16, CHC_INTERVAL_NONE},
+    {431,  4, CHC_BOOL, CHC_INTERVAL_NONE},
     { 88,  6, CHC_STRING, CHC_INTERVAL_NONE},
     {212, 11, CHC_FIXED_STRING, CHC_INTERVAL_NONE},
     {234,  4, CHC_DATE, CHC_INTERVAL_NONE},
-    {365,  6, CHC_DATE32, CHC_INTERVAL_NONE},
+    {382,  6, CHC_DATE32, CHC_INTERVAL_NONE},
     {234,  8, CHC_DATETIME, CHC_INTERVAL_NONE},
     {234, 10, CHC_DATETIME64, CHC_INTERVAL_NONE},
     {238,  4, CHC_TIME, CHC_INTERVAL_NONE},
     {238,  6, CHC_TIME64, CHC_INTERVAL_NONE},
-    {418,  4, CHC_UUID, CHC_INTERVAL_NONE},
-    {422,  4, CHC_IPV4, CHC_INTERVAL_NONE},
-    {426,  4, CHC_IPV6, CHC_INTERVAL_NONE},
-    {394,  5, CHC_ENUM8, CHC_INTERVAL_NONE},
-    {371,  6, CHC_ENUM16, CHC_INTERVAL_NONE},
-    {264,  9, CHC_DECIMAL32, CHC_INTERVAL_NONE},
-    {273,  9, CHC_DECIMAL64, CHC_INTERVAL_NONE},
+    {435,  4, CHC_UUID, CHC_INTERVAL_NONE},
+    {439,  4, CHC_IPV4, CHC_INTERVAL_NONE},
+    {443,  4, CHC_IPV6, CHC_INTERVAL_NONE},
+    {411,  5, CHC_ENUM8, CHC_INTERVAL_NONE},
+    {388,  6, CHC_ENUM16, CHC_INTERVAL_NONE},
+    {274,  9, CHC_DECIMAL32, CHC_INTERVAL_NONE},
+    {283,  9, CHC_DECIMAL64, CHC_INTERVAL_NONE},
     {244, 10, CHC_DECIMAL128, CHC_INTERVAL_NONE},
     {254, 10, CHC_DECIMAL256, CHC_INTERVAL_NONE},
-    {290,  8, CHC_NULLABLE, CHC_INTERVAL_NONE},
-    {399,  5, CHC_ARRAY, CHC_INTERVAL_NONE},
-    {404,  5, CHC_TUPLE, CHC_INTERVAL_NONE},
-    {446,  3, CHC_MAP, CHC_INTERVAL_NONE},
-    {377,  6, CHC_NESTED, CHC_INTERVAL_NONE},
+    {264, 10, CHC_DECIMAL512, CHC_INTERVAL_NONE},
+    {300,  8, CHC_NULLABLE, CHC_INTERVAL_NONE},
+    {416,  5, CHC_ARRAY, CHC_INTERVAL_NONE},
+    {421,  5, CHC_TUPLE, CHC_INTERVAL_NONE},
+    {463,  3, CHC_MAP, CHC_INTERVAL_NONE},
+    {394,  6, CHC_NESTED, CHC_INTERVAL_NONE},
     {109, 14, CHC_LOW_CARDINALITY, CHC_INTERVAL_NONE},
-    {326,  7, CHC_NOTHING, CHC_INTERVAL_NONE},
-    {430,  4, CHC_VOID, CHC_INTERVAL_NONE},
-    {409,  5, CHC_POINT, CHC_INTERVAL_NONE},
-    {434,  4, CHC_RING, CHC_INTERVAL_NONE},
+    {343,  7, CHC_NOTHING, CHC_INTERVAL_NONE},
+    {447,  4, CHC_VOID, CHC_INTERVAL_NONE},
+    {426,  5, CHC_POINT, CHC_INTERVAL_NONE},
+    {451,  4, CHC_RING, CHC_INTERVAL_NONE},
     {169,  7, CHC_POLYGON, CHC_INTERVAL_NONE},
     {164, 12, CHC_MULTI_POLYGON, CHC_INTERVAL_NONE},
     { 84, 10, CHC_LINE_STRING, CHC_INTERVAL_NONE},
     { 79, 15, CHC_MULTI_LINE_STRING, CHC_INTERVAL_NONE},
     {  0, 23, CHC_SIMPLE_AGGREGATE_FUNCTION, CHC_INTERVAL_NONE},
     {  6, 17, CHC_AGGREGATE_FUNCTION, CHC_INTERVAL_NONE},
-    {333,  7, CHC_VARIANT, CHC_INTERVAL_NONE},
-    {340,  7, CHC_DYNAMIC, CHC_INTERVAL_NONE},
-    {438,  4, CHC_JSON, CHC_INTERVAL_NONE},
-    {383,  6, CHC_OBJECT, CHC_INTERVAL_NONE},
-    {442,  4, CHC_QBIT, CHC_INTERVAL_NONE},
+    {350,  7, CHC_VARIANT, CHC_INTERVAL_NONE},
+    {357,  7, CHC_DYNAMIC, CHC_INTERVAL_NONE},
+    {455,  4, CHC_JSON, CHC_INTERVAL_NONE},
+    {400,  6, CHC_OBJECT, CHC_INTERVAL_NONE},
+    {459,  4, CHC_QBIT, CHC_INTERVAL_NONE},
     { 61, 18, CHC_INTERVAL, CHC_INTERVAL_NANOSECOND},
     { 23, 19, CHC_INTERVAL, CHC_INTERVAL_MICROSECOND},
     { 42, 19, CHC_INTERVAL, CHC_INTERVAL_MILLISECOND},
@@ -1394,17 +1395,18 @@ static const struct chc__name_row chc__name_rows[] = {
     {200, 12, CHC_INTERVAL, CHC_INTERVAL_YEAR},
 };
 static const uint8_t chc__name_slot[CHC__NAME_TABLE_M] = {
-    [  2] = 43, [  6] = 36, [  9] = 60, [ 27] =  7, [ 29] = 40, [ 36] = 53,
-    [ 39] = 41, [ 42] = 65, [ 45] = 34, [ 51] = 28, [ 52] = 46, [ 59] = 16,
-    [ 67] = 18, [ 68] = 29, [ 71] =  2, [ 72] = 61, [ 73] = 25, [ 80] = 49,
-    [ 81] = 22, [ 85] = 45, [ 86] = 64, [ 97] = 31, [ 98] = 35, [107] = 24,
-    [109] = 39, [111] = 54, [112] = 55, [113] =  4, [118] =  9, [123] = 57,
-    [126] = 47, [127] = 11, [129] = 21, [133] = 59, [134] = 19, [137] = 58,
-    [138] = 17, [139] = 20, [141] = 27, [142] = 42, [151] = 63, [153] = 23,
-    [154] = 13, [159] =  1, [160] = 15, [168] = 50, [170] = 33, [173] = 48,
-    [174] = 37, [175] = 30, [176] = 62, [180] = 52, [192] = 14, [202] =  5,
-    [204] =  6, [205] = 38, [206] =  3, [215] = 44, [223] = 12, [226] =  8,
-    [238] = 10, [240] = 56, [247] = 26, [251] = 51, [252] = 32,
+    [  2] = 46, [  6] = 39, [  9] = 63, [ 27] =  8, [ 29] = 43, [ 36] = 56,
+    [ 39] = 44, [ 42] = 68, [ 45] = 37, [ 51] = 30, [ 52] = 49, [ 59] = 18,
+    [ 67] = 20, [ 68] = 31, [ 71] =  2, [ 72] = 64, [ 73] = 27, [ 80] = 52,
+    [ 81] = 24, [ 85] = 48, [ 86] = 67, [ 97] = 33, [ 98] = 38, [107] = 26,
+    [109] = 42, [111] = 57, [112] = 58, [113] =  4, [115] = 14, [118] = 10,
+    [122] =  7, [123] = 60, [126] = 50, [127] = 12, [129] = 23, [133] = 62,
+    [134] = 21, [137] = 61, [138] = 19, [139] = 22, [141] = 29, [142] = 45,
+    [151] = 66, [153] = 25, [154] = 15, [159] =  1, [160] = 17, [168] = 53,
+    [170] = 35, [172] = 36, [173] = 51, [174] = 40, [175] = 32, [176] = 65,
+    [180] = 55, [192] = 16, [202] =  5, [204] =  6, [205] = 41, [206] =  3,
+    [215] = 47, [223] = 13, [226] =  9, [238] = 11, [240] = 59, [247] = 28,
+    [251] = 54, [252] = 34,
 };
 /* AUTO-GENERATED-NAME-TABLE-END */
 
@@ -1625,7 +1627,8 @@ chc__parse_type(chc__lex *lx, const chc_alloc *al,
             int64_t prec, scale;
             if (!chc__atoi64(np.start, np.len, &prec)
                 || !chc__atoi64(ns.start, ns.len, &scale)
-                || prec < 1 || prec > 76 || scale < 0 || scale > prec) {
+                || prec < 1 || prec > chc__decimal_max_precision[CHC_DECIMAL512 - CHC_DECIMAL32]
+                || scale < 0 || scale > prec) {
                 chc_type_destroy(t, al);
                 return chc__err_set(err, CHC_ERR_TYPE,
                     "Decimal: precision or scale out of range: %.*s, %.*s",
@@ -1633,12 +1636,10 @@ chc__parse_type(chc__lex *lx, const chc_alloc *al,
             }
             t->decimal.precision = (int) prec;
             t->decimal.scale = (int) scale;
-            if      (prec <=  9) t->kind = CHC_DECIMAL32;
-            else if (prec <= 18) t->kind = CHC_DECIMAL64;
-            else if (prec <= 38) t->kind = CHC_DECIMAL128;
-            else                 t->kind = CHC_DECIMAL256;
-        } else if (t->kind == CHC_DECIMAL32 || t->kind == CHC_DECIMAL64
-                || t->kind == CHC_DECIMAL128 || t->kind == CHC_DECIMAL256) {
+            size_t width_index = 0;
+            while (prec > chc__decimal_max_precision[width_index]) width_index++;
+            t->kind = (chc_kind) (CHC_DECIMAL32 + width_index);
+        } else if (chc__kind_is_decimal(t->kind)) {
             chc__tok num = chc__eat_tok(lx);
             if (num.kind != CHC__TOK_NUMBER) {
                 chc_type_destroy(t, al);
@@ -2056,6 +2057,7 @@ chc_type_elem_size(const chc_type *t)
     case CHC_INT128: case CHC_UINT128: case CHC_DECIMAL128:
     case CHC_UUID: case CHC_IPV6:                                   return 16;
     case CHC_INT256: case CHC_UINT256: case CHC_DECIMAL256:         return 32;
+    case CHC_INT512: case CHC_UINT512: case CHC_DECIMAL512:         return 64;
     case CHC_ENUM8:                                                 return 1;
     case CHC_FIXED_STRING:                                          return (size_t) t->fixed_string.n;
     default: return 0;
