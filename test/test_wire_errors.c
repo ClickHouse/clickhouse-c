@@ -228,6 +228,10 @@ test_elem_size(void)
         { "Int256",        32 },
         { "UInt256",       32 },
         { "Decimal256(4)", 32 },
+        { "Int512",        64 },
+        { "UInt512",       64 },
+        { "Decimal512(4)", 64 },
+        { "Decimal(153, 2)", 64 },
         { "FixedString(7)", 7 },
         { "String",         0 },
     };

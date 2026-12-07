@@ -134,15 +134,15 @@ above.
 ```c
 typedef enum chc_kind {
     CHC_VOID = 0,
-    CHC_INT8, CHC_INT16, CHC_INT32, CHC_INT64, CHC_INT128, CHC_INT256,
-    CHC_UINT8, CHC_UINT16, CHC_UINT32, CHC_UINT64, CHC_UINT128, CHC_UINT256,
+    CHC_INT8, CHC_INT16, CHC_INT32, CHC_INT64, CHC_INT128, CHC_INT256, CHC_INT512,
+    CHC_UINT8, CHC_UINT16, CHC_UINT32, CHC_UINT64, CHC_UINT128, CHC_UINT256, CHC_UINT512,
     CHC_FLOAT32, CHC_FLOAT64, CHC_BFLOAT16,
     CHC_BOOL,
     CHC_DATE, CHC_DATE32,
     CHC_DATETIME, CHC_DATETIME64,
     CHC_TIME, CHC_TIME64,
     CHC_STRING, CHC_FIXED_STRING,
-    CHC_DECIMAL32, CHC_DECIMAL64, CHC_DECIMAL128, CHC_DECIMAL256,
+    CHC_DECIMAL32, CHC_DECIMAL64, CHC_DECIMAL128, CHC_DECIMAL256, CHC_DECIMAL512,
     CHC_UUID, CHC_IPV4, CHC_IPV6,
     CHC_ENUM8, CHC_ENUM16,
     CHC_NULLABLE, CHC_ARRAY, CHC_TUPLE, CHC_MAP, CHC_NESTED,
@@ -202,8 +202,8 @@ A server only sends `Nested` whole under `flatten_nested=0`; the default
 flattens it into one `name.field Array(T)` column per field, which decode as
 plain Arrays.
 
-`Decimal*` precision is implicit in the kind: 9 / 18 / 38 / 76 digits for
-32/64/128/256-bit. `chc_type_decimal_scale` returns the explicit `S`.
+`Decimal*` precision is implicit in the kind: 9 / 18 / 38 / 76 / 153 digits
+for 32/64/128/256/512-bit. `chc_type_decimal_scale` returns the explicit `S`.
 
 `DateTime64` timezone is metadata only; ticks on the wire are UTC.
 
@@ -479,7 +479,7 @@ For INSERT over TCP, hand builder to `chc_client_send_data` rather than calling
 * **IPv4 byte order.** 4-byte LE int. IPv6 is NBO — no swap.
 * **DateTime64 timezone is metadata only.** Ticks are UTC.
 * **Decimal precision is implicit.** `Decimal32` = 9 digits, `Decimal64`
-  = 18, `Decimal128` = 38, `Decimal256` = 76.
+  = 18, `Decimal128` = 38, `Decimal256` = 76, `Decimal512` = 153.
 
 ## Required server settings
 

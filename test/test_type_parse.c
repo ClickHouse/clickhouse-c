@@ -194,6 +194,8 @@ test_decimal_precision(void)
         { "Decimal256(2)",  76,  2 },
         { "Decimal(20, 4)", 20,  4 },
         { "Decimal(40, 4)", 40,  4 },
+        { "Decimal512(2)", 153,  2 },
+        { "Decimal(77, 4)", 77,  4 },
         { "Decimal",        38,  0 },   /* bare alias widens to Decimal128 */
     };
     for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {

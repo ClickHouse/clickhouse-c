@@ -67,7 +67,9 @@ run_one() {
               -O2 -Wall -Wextra -Wno-unused-parameter -I. \
               "${defs[@]}" "${cflags[@]}" "${ldflags[@]}" "${coverage_flags[@]}" \
               "$src" -o "$bin" "${libs[@]}"; then
-            "$bin" || { echo "(exit $?)"; : > "$logdir/$name.fail"; }
+            # clickhouse-local >= 26.11 locks a shared data dir by default
+            XDG_DATA_HOME=$logdir/$name.data "$bin" \
+                || { echo "(exit $?)"; : > "$logdir/$name.fail"; }
         else
             : > "$logdir/$name.fail"
         fi
