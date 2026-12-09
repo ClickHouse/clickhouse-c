@@ -316,14 +316,14 @@ chc__read_i32_le(chc_in *in, int32_t *out, chc_err *err)
 static int
 chc__client_send_hello(chc_client *c, const chc_client_opts *opts, chc_err *err)
 {
-    int rc;
     const char *name = opts->client_name ? opts->client_name : "clickhouse-c";
     size_t name_len = strlen(name);
     const char *db  = opts->database ? opts->database : "default";
     const char *us  = opts->user     ? opts->user     : "default";
     const char *pw  = opts->password ? opts->password : "";
 
-    if ((rc = chc__write_varuint(c->io, CHC__CLIENT_HELLO, err))) return rc;
+    int rc = chc__write_varuint(c->io, CHC__CLIENT_HELLO, err);
+    if (rc) return rc;
     if ((rc = chc__write_string (c->io, name, name_len, err)))   return rc;
     if ((rc = chc__write_varuint(c->io, opts->client_version_major, err))) return rc;
     if ((rc = chc__write_varuint(c->io, opts->client_version_minor, err))) return rc;
@@ -380,8 +380,8 @@ chc__read_exception(chc_client *c, chc_exception **out, chc_err *err)
     chc_exception *e = chc__calloc(c->al, sizeof *e, err);
     if (!e) return CHC_ERR_OOM;
     uint8_t has_nested;
-    int rc;
-    if ((rc = chc__read_i32_le (&c->in, &e->code, err)) ||
+    int rc = chc__read_i32_le(&c->in, &e->code, err);
+    if (rc ||
         (rc = chc__read_string (&c->in, &e->name,         &e->name_len,         err)) ||
         (rc = chc__read_string (&c->in, &e->display_text, &e->display_text_len, err)) ||
         (rc = chc__read_string (&c->in, &e->stack_trace,  &e->stack_trace_len,  err)) ||
@@ -552,10 +552,10 @@ static int
 chc__client_write_block_body(chc_io *sink, const chc_block_builder *bb,
                              chc_err *err)
 {
-    int rc;
     if (bb) return chc_block_write(sink, bb, &chc__tcp_block_opts, err);
 
-    if ((rc = chc__write_block_info(sink, err))) return rc;
+    int rc = chc__write_block_info(sink, err);
+    if (rc) return rc;
     if ((rc = chc__write_varuint(sink, 0, err))) return rc;  /* n_cols */
     if ((rc = chc__write_varuint(sink, 0, err))) return rc;  /* n_rows */
     return CHC_OK;
@@ -567,8 +567,8 @@ chc__client_write_block_body(chc_io *sink, const chc_block_builder *bb,
 static int
 chc__client_write_data(chc_client *c, const chc_block_builder *bb, chc_err *err)
 {
-    int rc;
-    if ((rc = chc__write_varuint(c->io, CHC__CLIENT_DATA, err))) return rc;
+    int rc = chc__write_varuint(c->io, CHC__CLIENT_DATA, err);
+    if (rc) return rc;
     /* Temporary table name (always empty from us). */
     if ((rc = chc__write_string(c->io, "", 0, err))) return rc;
 
@@ -646,8 +646,8 @@ chc_client_send_prepared(chc_client *c, const chc_prepared_block *pb,
     if (pb->compression != c->compression)
         return chc__err_set(err, CHC_ERR_USAGE,
                             "prepared block compression differs from connection");
-    int rc;
-    if ((rc = chc__write_varuint(c->io, CHC__CLIENT_DATA, err))) return rc;
+    int rc = chc__write_varuint(c->io, CHC__CLIENT_DATA, err);
+    if (rc) return rc;
     if ((rc = chc__write_string(c->io, "", 0, err))) return rc;
     return chc__write_bytes(c->io, pb->bytes, pb->len, err);
 }
@@ -659,8 +659,8 @@ chc_client_send_query_ex(chc_client *c, const char *sql, size_t sql_len,
     chc_query_opts def = {0};
     if (!opts) opts = &def;
 
-    int rc;
-    if ((rc = chc__write_varuint(c->io, CHC__CLIENT_QUERY, err))) return rc;
+    int rc = chc__write_varuint(c->io, CHC__CLIENT_QUERY, err);
+    if (rc) return rc;
     if ((rc = chc__write_string (c->io, opts->query_id, opts->query_id_len, err))) return rc;
 
     /* ClientInfo. Body layout per the Native Protocol spec (Query packet).
@@ -789,24 +789,16 @@ chc__recv_block_compressed(chc_client *c, const chc_block_opts *opts,
     return rc;
 }
 
-/* Frame-granularity compressed resume for an ioless `in`. Keeps a
- * persisted decompressor + ioless decompressed buffer (c->recv_decomp /
- * c->recv_dec_in) alive across CHC_WOULD_BLOCK so a compressed Data block
- * streamed over many reads re-decompresses at most one frame and re-parses at
- * most one column on retry, instead of re-decompressing from frame 0.
+/* Keep decompressed bytes and completed columns across CHC_WOULD_BLOCK.
+ * When parsing needs more bytes, read one frame, then read any complete
+ * buffered frames with matching hashes before parsing again.
  *
- * Demand-driven: pumps exactly one frame whenever the column reader underruns
- * the decompressed buffer. A block's frames sum to exactly its serialized size
- * and the next packet starts with an uncompressed tag, so chc__block_resume_in
- * reports CHC_OK before it would ever demand a frame from the next packet --
- * eager pumping would mis-read that tag as a frame and fail on a hash mismatch.
+ * A block ends on a frame boundary. The next packet starts with an
+ * uncompressed tag, so check the hash before reading another frame.
  *
- * Contract mirrors the uncompressed branch's chc__block_resume_in use:
- *   CHC_OK          -- block complete in c->recv_partial (caller takes it);
- *                      decomp state torn down.
- *   CHC_WOULD_BLOCK -- raw `in` drained mid-frame; partial block + decomp state
- *                      retained, raw rewound to the incomplete frame's start.
- *   other           -- error; recv_partial freed/NULL, decomp state torn down. */
+ * CHC_OK          Leave completed block in c->recv_partial. Free decoder state.
+ * CHC_WOULD_BLOCK Keep partial block and rewind to start of incomplete frame.
+ * Other errors    Free partial block and decompression state. */
 static int
 chc__recv_block_compressed_resume(chc_client *c, const chc_block_opts *opts,
                                   chc_err *err)
@@ -824,10 +816,29 @@ chc__recv_block_compressed_resume(chc_client *c, const chc_block_opts *opts,
     }
 
     for (;;) {
-        /* Parse as far as the decompressed bytes allow (per-column retain is
-         * active: recv_dec_in is ioless). */
+        chc__in_checkpoint(&c->in);
+        bool verified = false;
+        do {
+            int frc = chc__decomp_read_frame(&c->recv_decomp, verified, err);
+            if (frc == CHC_WOULD_BLOCK) {
+                chc__in_rewind(&c->in);
+                return CHC_WOULD_BLOCK;
+            }
+            if (frc != CHC_OK) {
+                chc__client_recv_state_free(c);
+                return frc;
+            }
+            /* Copy decompressed bytes so the next frame can reuse frame_buf. */
+            int rc = chc_in_submit(&c->recv_dec_in, c->recv_decomp.frame_buf,
+                                   c->recv_decomp.frame_fill, err);
+            if (rc != CHC_OK) {
+                chc__client_recv_state_free(c);
+                return rc;
+            }
+        } while ((verified = chc__decomp_frame_ready(&c->recv_decomp)));
+
         int rc = chc__block_resume_in(&c->recv_dec_in, c->al, opts,
-                                      &c->recv_partial, &c->recv_next_col, err);
+                                     &c->recv_partial, &c->recv_next_col, err);
         if (rc == CHC_OK) {
             chc__client_recv_comp_free(c);
             return CHC_OK;
@@ -836,27 +847,6 @@ chc__recv_block_compressed_resume(chc_client *c, const chc_block_opts *opts,
             chc__client_recv_comp_free(c);
             c->recv_partial = NULL;
             c->recv_next_col = 0;
-            return rc;
-        }
-
-        /* recv_dec_in drained mid-block: decompress exactly ONE more frame from
-         * the raw compressed `in` and push it into recv_dec_in. */
-        chc__in_checkpoint(&c->in);             /* frame start on raw */
-        int frc = chc__decomp_read_frame(&c->recv_decomp, err);
-        if (frc == CHC_WOULD_BLOCK) {           /* frame incomplete: need socket bytes */
-            chc__in_rewind(&c->in);             /* keep partial frame buffered */
-            return CHC_WOULD_BLOCK;
-        }
-        if (frc != CHC_OK) {                     /* hash mismatch / codec / oom */
-            chc__client_recv_state_free(c);
-            return frc;
-        }
-        /* Complete frame committed (no rewind); push its decompressed bytes.
-         * chc_in_submit copies, so the next frame may reuse frame_buf. */
-        rc = chc_in_submit(&c->recv_dec_in, c->recv_decomp.frame_buf,
-                           c->recv_decomp.frame_fill, err);
-        if (rc != CHC_OK) {
-            chc__client_recv_state_free(c);
             return rc;
         }
     }

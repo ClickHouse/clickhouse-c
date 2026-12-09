@@ -3133,9 +3133,9 @@ chc__write_u64_le(chc_io *io, uint64_t v, chc_err *err)
 static int
 chc__write_block_info(chc_io *io, chc_err *err)
 {
-    int rc;
     uint8_t overflows = 0;
-    if ((rc = chc__write_varuint(io, 1, err))) return rc;
+    int rc = chc__write_varuint(io, 1, err);
+    if (rc) return rc;
     if ((rc = chc__write_bytes(io, &overflows, 1, err))) return rc;
     if ((rc = chc__write_varuint(io, 2, err))) return rc;
     if ((rc = chc__write_u32_le(io, (uint32_t) -1, err))) return rc;
@@ -3173,24 +3173,28 @@ chc__write_keys_array(chc_io *io, const void *p, size_t n, int key_size,
                       chc_err *err)
 {
 #if CHC_BIG_ENDIAN
-    int rc;
     switch (key_size) {
     case 1: return n ? chc__write_bytes(io, p, n, err) : CHC_OK;
     case 2: { const uint16_t *a = p;
         for (size_t i = 0; i < n; i++) {
             uint8_t b[2] = { (uint8_t) a[i], (uint8_t) (a[i] >> 8) };
-            if ((rc = chc__write_bytes(io, b, 2, err))) return rc;
+            int rc = chc__write_bytes(io, b, 2, err);
+            if (rc) return rc;
         }
         return CHC_OK;
     }
     case 4: { const uint32_t *a = p;
-        for (size_t i = 0; i < n; i++)
-            if ((rc = chc__write_u32_le(io, a[i], err))) return rc;
+        for (size_t i = 0; i < n; i++) {
+            int rc = chc__write_u32_le(io, a[i], err);
+            if (rc) return rc;
+        }
         return CHC_OK;
     }
     case 8: { const uint64_t *a = p;
-        for (size_t i = 0; i < n; i++)
-            if ((rc = chc__write_u64_le(io, a[i], err))) return rc;
+        for (size_t i = 0; i < n; i++) {
+            int rc = chc__write_u64_le(io, a[i], err);
+            if (rc) return rc;
+        }
         return CHC_OK;
     }
     }
@@ -3261,7 +3265,6 @@ chc__col_write_prefix(chc_io *io, const chc_type *t, chc_err *err)
 static int
 chc__col_write(chc_io *io, const chc_column *c, const chc_type *t, chc_err *err)
 {
-    int rc;
     size_t es = chc_type_elem_size(t);
     if (es) {
         if (c->layout != CHC_COL_FIXED) return chc__col_write_mismatch(err, t);
@@ -3281,25 +3284,27 @@ chc__col_write(chc_io *io, const chc_column *c, const chc_type *t, chc_err *err)
     case CHC_NULLABLE:
         if (c->layout != CHC_COL_NULLABLE)
             return chc__col_write_mismatch(err, t);
-        if (c->n_rows
-            && (rc = chc__write_bytes(io, c->nullable.null_map, c->n_rows, err)))
-            return rc;
+        if (c->n_rows) {
+            int rc = chc__write_bytes(io, c->nullable.null_map, c->n_rows, err);
+            if (rc) return rc;
+        }
         return chc__col_write(io, c->nullable.inner, t->children[0], err);
 
-    case CHC_ARRAY:
+    case CHC_ARRAY: {
         if (c->layout != CHC_COL_ARRAY)
             return chc__col_write_mismatch(err, t);
-        if ((rc = chc__write_u64_le_array(io, c->array.offsets, c->n_rows, err)))
-            return rc;
+        int rc = chc__write_u64_le_array(io, c->array.offsets, c->n_rows, err);
+        if (rc) return rc;
         return chc__col_write(io, c->array.values, t->children[0], err);
+    }
 
     case CHC_MAP:
     case CHC_NESTED: {
         size_t arity = t->n_children;
         if (c->layout != CHC_COL_ARRAY)
             return chc__col_write_mismatch(err, t);
-        if ((rc = chc__write_u64_le_array(io, c->array.offsets, c->n_rows, err)))
-            return rc;
+        int rc = chc__write_u64_le_array(io, c->array.offsets, c->n_rows, err);
+        if (rc) return rc;
         const chc_column *tup = c->array.values;
         if (!tup || tup->layout != CHC_COL_TUPLE || tup->tuple.arity != arity)
             return chc__col_write_mismatch(err, t);
@@ -3312,9 +3317,10 @@ chc__col_write(chc_io *io, const chc_column *c, const chc_type *t, chc_err *err)
     case CHC_TUPLE:
         if (c->layout != CHC_COL_TUPLE || c->tuple.arity != t->n_children)
             return chc__col_write_mismatch(err, t);
-        for (size_t i = 0; i < t->n_children; i++)
-            if ((rc = chc__col_write(io, c->tuple.children[i], t->children[i], err)))
-                return rc;
+        for (size_t i = 0; i < t->n_children; i++) {
+            int rc = chc__col_write(io, c->tuple.children[i], t->children[i], err);
+            if (rc) return rc;
+        }
         return CHC_OK;
 
     case CHC_QBIT: {
@@ -3325,9 +3331,11 @@ chc__col_write(chc_io *io, const chc_column *c, const chc_type *t, chc_err *err)
         for (size_t i = 0; i < bits; i++) {
             const chc_column *pl = c->tuple.children[i];
             if (pl->layout != CHC_COL_FIXED) return chc__col_write_mismatch(err, t);
-            if (c->n_rows && (rc = chc__write_bytes(io, pl->fixed.data,
-                                                    c->n_rows * bytes_per_plane, err)))
-                return rc;
+            if (c->n_rows) {
+                int rc = chc__write_bytes(io, pl->fixed.data,
+                                           c->n_rows * bytes_per_plane, err);
+                if (rc) return rc;
+            }
         }
         return CHC_OK;
     }
@@ -3357,7 +3365,8 @@ chc__col_write(chc_io *io, const chc_column *c, const chc_type *t, chc_err *err)
         }
         flags |= CHC__LC_HAS_ADDITIONAL_KEYS;
         flags |= CHC__LC_NEED_UPDATE_DICT;
-        if ((rc = chc__write_u64_le(io, flags, err))) return rc;
+        int rc = chc__write_u64_le(io, flags, err);
+        if (rc) return rc;
         if ((rc = chc__write_u64_le(io, (uint64_t) c->lc.dict_n, err))) return rc;
         if ((rc = chc__col_write(io, dictc, dict_type, err))) return rc;
         if ((rc = chc__write_u64_le(io, (uint64_t) c->n_rows, err))) return rc;
@@ -3382,7 +3391,8 @@ chc__col_write(chc_io *io, const chc_column *c, const chc_type *t, chc_err *err)
         size_t left = c->n_rows;
         while (left) {
             size_t take = left < sizeof zeros ? left : sizeof zeros;
-            if ((rc = chc__write_bytes(io, zeros, take, err))) return rc;
+            int rc = chc__write_bytes(io, zeros, take, err);
+            if (rc) return rc;
             left -= take;
         }
         return CHC_OK;

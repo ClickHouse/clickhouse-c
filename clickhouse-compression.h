@@ -467,12 +467,13 @@ typedef struct chc__decomp_src {
     size_t           comp_cap;
 } chc__decomp_src;
 
+/* Pass verified if chc__decomp_frame_ready already checked this frame's hash. */
 static int
-chc__decomp_read_frame(chc__decomp_src *s, chc_err *err)
+chc__decomp_read_frame(chc__decomp_src *s, bool verified, chc_err *err)
 {
-    int rc;
     uint64_t lo, hi;
-    rc = chc__read_u64_le(s->raw, &lo, err); if (rc) return rc;
+    int rc = chc__read_u64_le(s->raw, &lo, err);
+    if (rc) return rc;
     rc = chc__read_u64_le(s->raw, &hi, err); if (rc) return rc;
     uint8_t header[CHC__COMP_HEADER_BYTES];
     rc = chc__read_bytes(s->raw, header, CHC__COMP_HEADER_BYTES, err);
@@ -511,23 +512,36 @@ chc__decomp_read_frame(chc__decomp_src *s, chc_err *err)
             method == CHC__COMP_LZ4 ? "LZ4" : "ZSTD");
 
     size_t payload = comp_with_hdr - CHC__COMP_HEADER_BYTES;
-    /* Capture the bytes hashed: header (9B) + payload. */
-    if (comp_with_hdr > s->comp_cap) {
-        uint8_t *nb = chc__realloc(s->al, s->comp_buf, s->comp_cap,
-                                   comp_with_hdr, err);
-        if (!nb) return CHC_ERR_OOM;
-        s->comp_buf = nb; s->comp_cap = comp_with_hdr;
+    const uint8_t *comp;
+    if (CHC__IOLESS(s->raw)) {
+        chc_in *raw = s->raw;
+        if (chc_in_available(raw) < payload)
+            return chc__err_set(err, CHC_WOULD_BLOCK, "incomplete compressed frame");
+        comp = raw->buf + raw->pos - CHC__COMP_HEADER_BYTES;
+        raw->pos += payload;
+        raw->consumed += payload;
+    } else {
+        /* Hash header and payload together. */
+        if (comp_with_hdr > s->comp_cap) {
+            uint8_t *nb = chc__realloc(s->al, s->comp_buf, s->comp_cap,
+                                       comp_with_hdr, err);
+            if (!nb) return CHC_ERR_OOM;
+            s->comp_buf = nb; s->comp_cap = comp_with_hdr;
+        }
+        memcpy(s->comp_buf, header, CHC__COMP_HEADER_BYTES);
+        rc = chc__read_bytes(s->raw, s->comp_buf + CHC__COMP_HEADER_BYTES,
+                             payload, err);
+        if (rc) return rc;
+        comp = s->comp_buf;
     }
-    memcpy(s->comp_buf, header, CHC__COMP_HEADER_BYTES);
-    rc = chc__read_bytes(s->raw, s->comp_buf + CHC__COMP_HEADER_BYTES,
-                         payload, err);
-    if (rc) return rc;
 
-    uint64_t got_lo, got_hi;
-    chc_cityhash128(s->comp_buf, comp_with_hdr, &got_lo, &got_hi);
-    if (got_lo != lo || got_hi != hi)
-        return chc__err_set(err, CHC_ERR_PROTOCOL,
-            "compressed frame hash mismatch");
+    if (!verified) {
+        uint64_t got_lo, got_hi;
+        chc_cityhash128(comp, comp_with_hdr, &got_lo, &got_hi);
+        if (got_lo != lo || got_hi != hi)
+            return chc__err_set(err, CHC_ERR_PROTOCOL,
+                "compressed frame hash mismatch");
+    }
 
     if (orig > s->frame_cap) {
         uint8_t *nb = chc__realloc(s->al, s->frame_buf, s->frame_cap,
@@ -535,12 +549,33 @@ chc__decomp_read_frame(chc__decomp_src *s, chc_err *err)
         if (!nb) return CHC_ERR_OOM;
         s->frame_buf = nb; s->frame_cap = orig;
     }
-    rc = decompress(s->codec->ud, s->comp_buf + CHC__COMP_HEADER_BYTES,
+    rc = decompress(s->codec->ud, comp + CHC__COMP_HEADER_BYTES,
                     payload, s->frame_buf, orig, err);
     if (rc) return rc;
     s->frame_pos = 0;
     s->frame_fill = orig;
     return CHC_OK;
+}
+
+/* Check for a complete frame with a matching hash. A compressed block
+ * has no end marker before the next packet. */
+CHC_MAYBE_UNUSED static bool
+chc__decomp_frame_ready(const chc__decomp_src *s)
+{
+    const chc_in *in = s->raw;
+    size_t avail = in->fill - in->pos;
+    if (avail < 16 + CHC__COMP_HEADER_BYTES) return false;
+    const uint8_t *p = in->buf + in->pos;
+    uint32_t comp_with_hdr;
+    memcpy(&comp_with_hdr, p + 17, sizeof comp_with_hdr);
+    comp_with_hdr = chc__bswap32(comp_with_hdr);
+    if (comp_with_hdr < CHC__COMP_HEADER_BYTES || comp_with_hdr > avail - 16)
+        return false;
+    uint64_t lo, hi, got_lo, got_hi;
+    memcpy(&lo, p, sizeof lo);
+    memcpy(&hi, p + 8, sizeof hi);
+    chc_cityhash128(p + 16, comp_with_hdr, &got_lo, &got_hi);
+    return got_lo == chc__bswap64(lo) && got_hi == chc__bswap64(hi);
 }
 
 static int
@@ -549,7 +584,7 @@ chc__decomp_io_read(void *ud, void *buf, size_t len, size_t *out_n,
 {
     chc__decomp_src *s = ud;
     if (s->frame_pos == s->frame_fill) {
-        int rc = chc__decomp_read_frame(s, err);
+        int rc = chc__decomp_read_frame(s, false, err);
         if (rc) { *out_n = 0; return rc; }
     }
     size_t avail = s->frame_fill - s->frame_pos;

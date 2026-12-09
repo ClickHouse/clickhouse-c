@@ -17,8 +17,8 @@
  * recv keeps parser state alive across CHC_WOULD_BLOCK (in cli.recv_*): a Data
  * block streamed over many reads resumes at the in-progress column rather than
  * re-parsing from scratch (uncompressed path, via chc__block_resume_in).
- * Compressed Data resumes at frame granularity: at most one frame is
- * re-decompressed and one column re-parsed on retry.
+ * For compressed Data, decompress each frame once. Read all complete frames
+ * buffered for that block before parsing again.
  */
 
 #ifndef CLICKHOUSE_ASYNC_H
@@ -200,7 +200,6 @@ chc_async_consume_out(chc_async_client *c, size_t n)
 int
 chc_async_handshake(chc_async_client *c, chc_exception **exc, chc_err *err)
 {
-    int rc;
     chc_client *cli = &c->cli;
 
     for (;;) {
@@ -215,35 +214,38 @@ chc_async_handshake(chc_async_client *c, chc_exception **exc, chc_err *err)
                 .user = c->user,
                 .password = c->password,
             };
-            rc = chc__client_send_hello(cli, &o, err);
+            int rc = chc__client_send_hello(cli, &o, err);
             if (rc != CHC_OK) return rc;
             c->hs_phase = CHC__HS_RECV_HELLO;
             continue;
         }
 
-        case CHC__HS_RECV_HELLO:
+        case CHC__HS_RECV_HELLO: {
             chc__in_checkpoint(&cli->in);
-            rc = chc__client_recv_hello(cli, exc, err);
+            int rc = chc__client_recv_hello(cli, exc, err);
             if (rc == CHC_WOULD_BLOCK) { chc__in_rewind(&cli->in); return rc; }
             if (rc != CHC_OK) return rc;  /* server exception / protocol */
             chc_in_reset(&cli->in);
             c->hs_phase = CHC__HS_POST_HELLO;
             continue;
+        }
 
-        case CHC__HS_POST_HELLO:
-            rc = chc__write_string(cli->io, "", 0, err);  /* quota_key */
+        case CHC__HS_POST_HELLO: {
+            int rc = chc__write_string(cli->io, "", 0, err);  /* quota_key */
             if (rc != CHC_OK) return rc;
             rc = chc_client_send_ping(cli, err);
             if (rc != CHC_OK) return rc;
             c->hs_phase = CHC__HS_RECV_PONG;
             continue;
+        }
 
-        case CHC__HS_RECV_PONG:
-            rc = chc__recv_pong(cli, exc, err);  /* owns checkpoint/rewind */
+        case CHC__HS_RECV_PONG: {
+            int rc = chc__recv_pong(cli, exc, err);  /* owns checkpoint/rewind */
             if (rc != CHC_OK) return rc;
             chc_in_reset(&cli->in);
             c->hs_phase = CHC__HS_DONE;
             continue;
+        }
 
         case CHC__HS_DONE:
         default:

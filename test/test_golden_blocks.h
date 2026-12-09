@@ -141,8 +141,8 @@ test_write_lc_string_packet(chc_io *io, const chc_alloc *al,
 CHC_MAYBE_UNUSED static int
 test_write_progress_packet(chc_io *io, chc_err *err)
 {
-    int rc;
-    if ((rc = chc__write_varuint(io, CHC_PKT_PROGRESS, err))) return rc;
+    int rc = chc__write_varuint(io, CHC_PKT_PROGRESS, err);
+    if (rc) return rc;
     if ((rc = chc__write_varuint(io, 1000, err))) return rc;
     if ((rc = chc__write_varuint(io, 8000, err))) return rc;
     if ((rc = chc__write_varuint(io, 5000, err))) return rc;
