@@ -71,7 +71,7 @@ expect_frame_error(const char *what, const fbuf *b, const chc_codec *codec,
     chc__decomp_src ds;
     chc_io dio;
     chc__decomp_src_init(&ds, &raw, codec, &al, &dio);
-    int rc = chc__decomp_read_frame(&ds, &err);
+    int rc = chc__decomp_read_frame(&ds, false, &err);
     if (rc != want_rc) {
         fprintf(stderr, "%s: FAIL: %s rc=%d want %d err='%s'\n",
                 current_test, what, rc, want_rc, err.msg);
