@@ -64,6 +64,7 @@ static const row rows[] = {
     {"Polygon",  "CHC_POLYGON"},  {"MultiPolygon", "CHC_MULTI_POLYGON"},
     {"LineString", "CHC_LINE_STRING"},
     {"MultiLineString", "CHC_MULTI_LINE_STRING"},
+    {"MultiPoint", "CHC_MULTI_POINT"},
     {"SimpleAggregateFunction", "CHC_SIMPLE_AGGREGATE_FUNCTION"},
     {"AggregateFunction",       "CHC_AGGREGATE_FUNCTION"},
     {"Variant",  "CHC_VARIANT"},  {"Dynamic",   "CHC_DYNAMIC"},
