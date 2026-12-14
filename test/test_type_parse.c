@@ -76,10 +76,11 @@ test_rejects(void)
         "DateTime64(3, x)",
         "DateTime(x)",
         "Object(x)",
-        "QBit(Int32, 16)",              /* element must be a float kind */
+        "QBit(Int32, 16)",              /* element must be Int8 or float */
         "QBit(Float32 16)",             /* missing ',' */
         "QBit(Float32, x)",
         "QBit(Float32, 0)",
+        "QBit(Float32, 16, 12)",        /* stride must divide dimension */
         "Array(NoSuchType)",            /* child parse fails, no field names */
         "Nullable",                     /* arity: readers index children[0] */
         "Nullable()",
@@ -327,6 +328,7 @@ test_oom_sweep(void)
         "DateTime64(3, 'UTC')",
         "Map(String, Array(LowCardinality(String)))",
         "QBit(Float64, 16)",
+        "QBit(Float64, 16, 8)",
         "Nested(a Int32, b String)",
         "AggregateFunction(sumMapFiltered([1, 2]), Array(UInt8), Array(UInt8))",
     };

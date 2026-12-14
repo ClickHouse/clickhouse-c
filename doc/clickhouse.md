@@ -148,7 +148,8 @@ typedef enum chc_kind {
     CHC_NULLABLE, CHC_ARRAY, CHC_TUPLE, CHC_MAP, CHC_NESTED,
     CHC_LOW_CARDINALITY,
     CHC_INTERVAL,
-    CHC_POINT, CHC_RING, CHC_POLYGON, CHC_MULTI_POLYGON,
+    CHC_POINT, CHC_RING, CHC_LINE_STRING, CHC_MULTI_POINT,
+    CHC_POLYGON, CHC_MULTI_POLYGON, CHC_MULTI_LINE_STRING,
     CHC_VARIANT, CHC_DYNAMIC, CHC_JSON, CHC_OBJECT,
     CHC_AGGREGATE_FUNCTION, CHC_SIMPLE_AGGREGATE_FUNCTION,
     CHC_QBIT,
@@ -180,6 +181,7 @@ int              chc_type_decimal_scale     (const chc_type *t);
 int              chc_type_datetime64_scale  (const chc_type *t);
 chc_interval_unit chc_type_interval_unit    (const chc_type *t);
 size_t           chc_type_qbit_dimension    (const chc_type *t);
+size_t           chc_type_qbit_stride       (const chc_type *t);
 size_t           chc_type_qbit_element_size (const chc_type *t);
 const char      *chc_type_timezone          (const chc_type *t, size_t *out_len);
 const char      *chc_type_name              (const chc_type *t, size_t *out_len);
@@ -210,13 +212,14 @@ for 32/64/128/256/512-bit. `chc_type_decimal_scale` returns the explicit `S`.
 Every `Interval*` type maps to `CHC_INTERVAL`; `chc_type_interval_unit` tells
 which unit, from `CHC_INTERVAL_NANOSECOND` to `CHC_INTERVAL_YEAR`.
 
-`QBit(T, N)` is a bit-sliced vector type. `chc_type_qbit_dimension` is `N`;
-`chc_type_qbit_element_size` is the element width in bits (16 / 32 / 64 for
-`BFloat16` / `Float32` / `Float64`), and the element type itself is
+`QBit(T, N[, S])` is a bit-sliced vector type. `chc_type_qbit_dimension` is
+`N`; `chc_type_qbit_stride` is `S`, `N` when omitted;
+`chc_type_qbit_element_size` is the element width in bits (8 / 16 / 32 / 64 for
+`Int8` / `BFloat16` / `Float32` / `Float64`), and the element type itself is
 `chc_type_child(t, 0)`. On the wire QBit serializes as
-`Tuple(FixedString(ceil(N/8)) × element_size)` — one bit-plane column per
-element bit, MSB plane first — so it decodes to `CHC_COL_TUPLE`; see the
-column table.
+`Tuple(FixedString(ceil(S/8)) × element_size × N/S)`: for each group of `S`
+dimensions, one bit-plane column per element bit, MSB plane first. It decodes
+to `CHC_COL_TUPLE`; see the column table.
 
 ## Columns
 
@@ -266,7 +269,7 @@ Caller dispatches on `chc_column_layout`:
 | `CHC_COL_STRING` | `chc_column_string_data(c)`, `chc_column_string_offsets(c)` — `offsets[i]` is row i's exclusive end, host byte order; row 0 starts at 0 |
 | `CHC_COL_NULLABLE` | `chc_column_null_map(c)` (1 byte per row, 1 = NULL), `chc_column_nullable_inner(c)` |
 | `CHC_COL_ARRAY` | `chc_column_array_offsets(c)` (cumulative ends, host byte order), `chc_column_array_values(c)`; Map decodes as Array(Tuple(K,V)), Nested as Array(Tuple(fields)) |
-| `CHC_COL_TUPLE` | `chc_column_tuple_arity(c)`, `chc_column_tuple_child(c, i)` — each child has the same row count; QBit decodes as a tuple of `element_size` FixedString bit-plane columns |
+| `CHC_COL_TUPLE` | `chc_column_tuple_arity(c)`, `chc_column_tuple_child(c, i)` — each child has the same row count; QBit decodes as a tuple of `element_size * N/S` FixedString bit-plane columns |
 | `CHC_COL_LOW_CARDINALITY` | `chc_column_lc_key_size(c)` (1/2/4/8), `chc_column_lc_keys(c)` (host byte order), `chc_column_lc_dict(c)`; dict slot 0 is the default value; NULLs ride at slot 0 of inner Nullable |
 
 `chc_column_validate(c, &err)` walks a decoded column tree & enforces the
@@ -331,8 +334,8 @@ TUPLE kind 0 returns `CHC_ERR_TYPE`. Each supported row arrives as one JSON docu
 prefix sub-stream, ahead of null map / offsets, so composite nesting preserves
 stream order.
 
-`QBit(T, N)` decodes to `CHC_COL_TUPLE`: `element_size` `FixedString(ceil(N/8))`
-bit-plane columns, MSB plane first. See [Type AST](#type-ast) for the dimension
+`QBit(T, N[, S])` decodes to `CHC_COL_TUPLE`: `element_size * N/S`
+`FixedString(ceil(S/8))` bit-plane columns, group-major, MSB plane first. See [Type AST](#type-ast) for the dimension
 & element accessors.
 
 Remaining Tier 4 types (`Variant`, `Dynamic`, `AggregateFunction`) return
@@ -440,9 +443,9 @@ chc_column map = chc_build_array(map_offsets, n_rows, &entries);
 ```
 
 Geo types are nested Array / Tuple aliases, also nodeless: `Point` is a 2-arity
-tuple of two `Float64` columns, `Ring` and `LineString` = `Array(Point)`,
-`Polygon` = `Array(Ring)`, `MultiLineString` = `Array(LineString)`,
-`MultiPolygon` = `Array(Polygon)`.
+tuple of two `Float64` columns, `Ring`, `LineString` and `MultiPoint` =
+`Array(Point)`, `Polygon` = `Array(Ring)`, `MultiLineString` =
+`Array(LineString)`, `MultiPolygon` = `Array(Polygon)`.
 
 `LowCardinality(Nullable(T))` uses dict slot 0 as the null sentinel; keys of 0
 decode NULL. Supply the dict inner-typed with a slot-0 placeholder, or a

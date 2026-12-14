@@ -197,7 +197,7 @@ typedef enum chc_kind {
     CHC_NULLABLE, CHC_ARRAY, CHC_TUPLE, CHC_MAP, CHC_NESTED,
     CHC_LOW_CARDINALITY,
     CHC_INTERVAL,
-    CHC_POINT, CHC_RING, CHC_LINE_STRING,
+    CHC_POINT, CHC_RING, CHC_LINE_STRING, CHC_MULTI_POINT,
     CHC_POLYGON, CHC_MULTI_POLYGON, CHC_MULTI_LINE_STRING,
     CHC_VARIANT, CHC_DYNAMIC, CHC_JSON, CHC_OBJECT,
     CHC_AGGREGATE_FUNCTION, CHC_SIMPLE_AGGREGATE_FUNCTION,
@@ -241,11 +241,14 @@ int          chc_type_datetime64_scale(const chc_type *t);
 /* Values arrive as Int64 ticks of unit. */
 chc_interval_unit chc_type_interval_unit(const chc_type *t);
 
-/* QBit(T, N): N (vector dimension). 0 on non-QBit types. The element type
- * (BFloat16/Float32/Float64) is children[0], reached via chc_type_child(t, 0). */
+/* QBit(T, N[, S]): N (vector dimension). 0 on non-QBit types. The element
+ * type (Int8/BFloat16/Float32/Float64) is children[0], reached via chc_type_child(t, 0). */
 size_t       chc_type_qbit_dimension(const chc_type *t);
-/* QBit element width in bits: 16/32/64. 0 on non-QBit types. Equals the
- * number of FixedString bit-plane columns the column decodes into. */
+/* QBit stride S, dimensions per group of bit planes. N when omitted, 0 on
+ * non-QBit types */
+size_t       chc_type_qbit_stride(const chc_type *t);
+/* QBit element width in bits: 8/16/32/64. 0 on non-QBit types. Column decodes
+ * into element_size * (N / S) FixedString bit-plane columns */
 size_t       chc_type_qbit_element_size(const chc_type *t);
 const char  *chc_type_timezone(const chc_type *t, size_t *out_len);
 const char  *chc_type_name(const chc_type *t, size_t *out_len);
@@ -1070,7 +1073,7 @@ struct chc_type {
         struct { int n; }                              fixed_string;  /* FixedString(N) */
         struct { int precision, scale; }               decimal;       /* Decimal(P, S) */
         struct { int scale; char *tz; size_t tz_len; } temporal;      /* DateTime / DateTime64 / Time64 */
-        struct { size_t dimension; }                   qbit;          /* QBit(T, N): N; element type in children[0] */
+        struct { size_t dimension, stride; }           qbit;          /* QBit(T, N[, S]); element type in children[0] */
         struct { char *func; size_t func_len; }        agg;
         chc_interval_unit                              interval;      /* IntervalNanosecond .. IntervalYear */
         struct {
@@ -1124,6 +1127,7 @@ int              chc_type_decimal_scale(const chc_type *t)      { return (t && c
 int              chc_type_datetime64_scale(const chc_type *t)   { return (t && (t->kind == CHC_DATETIME64 || t->kind == CHC_TIME64)) ? t->temporal.scale : 0; }
 chc_interval_unit chc_type_interval_unit(const chc_type *t)     { return (t && t->kind == CHC_INTERVAL) ? t->interval : CHC_INTERVAL_NONE; }
 size_t           chc_type_qbit_dimension(const chc_type *t)     { return (t && t->kind == CHC_QBIT) ? t->qbit.dimension : 0; }
+size_t           chc_type_qbit_stride(const chc_type *t)        { return (t && t->kind == CHC_QBIT) ? t->qbit.stride : 0; }
 size_t           chc_type_qbit_element_size(const chc_type *t)  { return (t && t->kind == CHC_QBIT) ? chc_type_elem_size(t->children[0]) * 8 : 0; }
 const char      *chc_type_name(const chc_type *t, size_t *out_len) {
     if (out_len) *out_len = t ? t->name_len : 0;
@@ -1320,68 +1324,69 @@ static const char chc__name_blob[] =
     "ervalNanosecondMultiLineStringIntervalQuarterLowCardinalityInter"
     "valSecondIntervalMinuteIntervalMonthMultiPolygonIntervalHourInte"
     "rvalWeekIntervalYearFixedStringIntervalDayDateTime64Decimal128De"
-    "cimal256Decimal512Decimal32Decimal64BFloat16NullableUInt128UInt2"
-    "56UInt512Float32Float64NothingVariantDynamicUInt16UInt32UInt64Da"
-    "te32Enum16NestedObjectUInt8Enum8ArrayTuplePointBoolUUIDIPv4IPv6V"
-    "oidRingJSONQBitMap";
+    "cimal256Decimal512MultiPointDecimal32Decimal64BFloat16NullableUI"
+    "nt128UInt256UInt512Float32Float64NothingVariantDynamicUInt16UInt"
+    "32UInt64Date32Enum16NestedObjectUInt8Enum8ArrayTupleBoolUUIDIPv4"
+    "IPv6VoidRingJSONQBitMap";
 static const struct chc__name_row chc__name_rows[] = {
-    {407,  4, CHC_INT8, CHC_INTERVAL_NONE},
-    {365,  5, CHC_INT16, CHC_INTERVAL_NONE},
-    {371,  5, CHC_INT32, CHC_INTERVAL_NONE},
-    {377,  5, CHC_INT64, CHC_INTERVAL_NONE},
-    {309,  6, CHC_INT128, CHC_INTERVAL_NONE},
-    {316,  6, CHC_INT256, CHC_INTERVAL_NONE},
-    {323,  6, CHC_INT512, CHC_INTERVAL_NONE},
-    {406,  5, CHC_UINT8, CHC_INTERVAL_NONE},
-    {364,  6, CHC_UINT16, CHC_INTERVAL_NONE},
-    {370,  6, CHC_UINT32, CHC_INTERVAL_NONE},
-    {376,  6, CHC_UINT64, CHC_INTERVAL_NONE},
-    {308,  7, CHC_UINT128, CHC_INTERVAL_NONE},
-    {315,  7, CHC_UINT256, CHC_INTERVAL_NONE},
-    {322,  7, CHC_UINT512, CHC_INTERVAL_NONE},
-    {329,  7, CHC_FLOAT32, CHC_INTERVAL_NONE},
-    {336,  7, CHC_FLOAT64, CHC_INTERVAL_NONE},
-    {292,  8, CHC_BFLOAT16, CHC_INTERVAL_NONE},
-    {431,  4, CHC_BOOL, CHC_INTERVAL_NONE},
+    {417,  4, CHC_INT8, CHC_INTERVAL_NONE},
+    {375,  5, CHC_INT16, CHC_INTERVAL_NONE},
+    {381,  5, CHC_INT32, CHC_INTERVAL_NONE},
+    {387,  5, CHC_INT64, CHC_INTERVAL_NONE},
+    {319,  6, CHC_INT128, CHC_INTERVAL_NONE},
+    {326,  6, CHC_INT256, CHC_INTERVAL_NONE},
+    {333,  6, CHC_INT512, CHC_INTERVAL_NONE},
+    {416,  5, CHC_UINT8, CHC_INTERVAL_NONE},
+    {374,  6, CHC_UINT16, CHC_INTERVAL_NONE},
+    {380,  6, CHC_UINT32, CHC_INTERVAL_NONE},
+    {386,  6, CHC_UINT64, CHC_INTERVAL_NONE},
+    {318,  7, CHC_UINT128, CHC_INTERVAL_NONE},
+    {325,  7, CHC_UINT256, CHC_INTERVAL_NONE},
+    {332,  7, CHC_UINT512, CHC_INTERVAL_NONE},
+    {339,  7, CHC_FLOAT32, CHC_INTERVAL_NONE},
+    {346,  7, CHC_FLOAT64, CHC_INTERVAL_NONE},
+    {302,  8, CHC_BFLOAT16, CHC_INTERVAL_NONE},
+    {436,  4, CHC_BOOL, CHC_INTERVAL_NONE},
     { 88,  6, CHC_STRING, CHC_INTERVAL_NONE},
     {212, 11, CHC_FIXED_STRING, CHC_INTERVAL_NONE},
     {234,  4, CHC_DATE, CHC_INTERVAL_NONE},
-    {382,  6, CHC_DATE32, CHC_INTERVAL_NONE},
+    {392,  6, CHC_DATE32, CHC_INTERVAL_NONE},
     {234,  8, CHC_DATETIME, CHC_INTERVAL_NONE},
     {234, 10, CHC_DATETIME64, CHC_INTERVAL_NONE},
     {238,  4, CHC_TIME, CHC_INTERVAL_NONE},
     {238,  6, CHC_TIME64, CHC_INTERVAL_NONE},
-    {435,  4, CHC_UUID, CHC_INTERVAL_NONE},
-    {439,  4, CHC_IPV4, CHC_INTERVAL_NONE},
-    {443,  4, CHC_IPV6, CHC_INTERVAL_NONE},
-    {411,  5, CHC_ENUM8, CHC_INTERVAL_NONE},
-    {388,  6, CHC_ENUM16, CHC_INTERVAL_NONE},
-    {274,  9, CHC_DECIMAL32, CHC_INTERVAL_NONE},
-    {283,  9, CHC_DECIMAL64, CHC_INTERVAL_NONE},
+    {440,  4, CHC_UUID, CHC_INTERVAL_NONE},
+    {444,  4, CHC_IPV4, CHC_INTERVAL_NONE},
+    {448,  4, CHC_IPV6, CHC_INTERVAL_NONE},
+    {421,  5, CHC_ENUM8, CHC_INTERVAL_NONE},
+    {398,  6, CHC_ENUM16, CHC_INTERVAL_NONE},
+    {284,  9, CHC_DECIMAL32, CHC_INTERVAL_NONE},
+    {293,  9, CHC_DECIMAL64, CHC_INTERVAL_NONE},
     {244, 10, CHC_DECIMAL128, CHC_INTERVAL_NONE},
     {254, 10, CHC_DECIMAL256, CHC_INTERVAL_NONE},
     {264, 10, CHC_DECIMAL512, CHC_INTERVAL_NONE},
-    {300,  8, CHC_NULLABLE, CHC_INTERVAL_NONE},
-    {416,  5, CHC_ARRAY, CHC_INTERVAL_NONE},
-    {421,  5, CHC_TUPLE, CHC_INTERVAL_NONE},
-    {463,  3, CHC_MAP, CHC_INTERVAL_NONE},
-    {394,  6, CHC_NESTED, CHC_INTERVAL_NONE},
+    {310,  8, CHC_NULLABLE, CHC_INTERVAL_NONE},
+    {426,  5, CHC_ARRAY, CHC_INTERVAL_NONE},
+    {431,  5, CHC_TUPLE, CHC_INTERVAL_NONE},
+    {468,  3, CHC_MAP, CHC_INTERVAL_NONE},
+    {404,  6, CHC_NESTED, CHC_INTERVAL_NONE},
     {109, 14, CHC_LOW_CARDINALITY, CHC_INTERVAL_NONE},
-    {343,  7, CHC_NOTHING, CHC_INTERVAL_NONE},
-    {447,  4, CHC_VOID, CHC_INTERVAL_NONE},
-    {426,  5, CHC_POINT, CHC_INTERVAL_NONE},
-    {451,  4, CHC_RING, CHC_INTERVAL_NONE},
+    {353,  7, CHC_NOTHING, CHC_INTERVAL_NONE},
+    {452,  4, CHC_VOID, CHC_INTERVAL_NONE},
+    {279,  5, CHC_POINT, CHC_INTERVAL_NONE},
+    {456,  4, CHC_RING, CHC_INTERVAL_NONE},
     {169,  7, CHC_POLYGON, CHC_INTERVAL_NONE},
     {164, 12, CHC_MULTI_POLYGON, CHC_INTERVAL_NONE},
     { 84, 10, CHC_LINE_STRING, CHC_INTERVAL_NONE},
     { 79, 15, CHC_MULTI_LINE_STRING, CHC_INTERVAL_NONE},
+    {274, 10, CHC_MULTI_POINT, CHC_INTERVAL_NONE},
     {  0, 23, CHC_SIMPLE_AGGREGATE_FUNCTION, CHC_INTERVAL_NONE},
     {  6, 17, CHC_AGGREGATE_FUNCTION, CHC_INTERVAL_NONE},
-    {350,  7, CHC_VARIANT, CHC_INTERVAL_NONE},
-    {357,  7, CHC_DYNAMIC, CHC_INTERVAL_NONE},
-    {455,  4, CHC_JSON, CHC_INTERVAL_NONE},
-    {400,  6, CHC_OBJECT, CHC_INTERVAL_NONE},
-    {459,  4, CHC_QBIT, CHC_INTERVAL_NONE},
+    {360,  7, CHC_VARIANT, CHC_INTERVAL_NONE},
+    {367,  7, CHC_DYNAMIC, CHC_INTERVAL_NONE},
+    {460,  4, CHC_JSON, CHC_INTERVAL_NONE},
+    {410,  6, CHC_OBJECT, CHC_INTERVAL_NONE},
+    {464,  4, CHC_QBIT, CHC_INTERVAL_NONE},
     { 61, 18, CHC_INTERVAL, CHC_INTERVAL_NANOSECOND},
     { 23, 19, CHC_INTERVAL, CHC_INTERVAL_MICROSECOND},
     { 42, 19, CHC_INTERVAL, CHC_INTERVAL_MILLISECOND},
@@ -1395,18 +1400,18 @@ static const struct chc__name_row chc__name_rows[] = {
     {200, 12, CHC_INTERVAL, CHC_INTERVAL_YEAR},
 };
 static const uint8_t chc__name_slot[CHC__NAME_TABLE_M] = {
-    [  2] = 46, [  6] = 39, [  9] = 63, [ 27] =  8, [ 29] = 43, [ 36] = 56,
-    [ 39] = 44, [ 42] = 68, [ 45] = 37, [ 51] = 30, [ 52] = 49, [ 59] = 18,
-    [ 67] = 20, [ 68] = 31, [ 71] =  2, [ 72] = 64, [ 73] = 27, [ 80] = 52,
-    [ 81] = 24, [ 85] = 48, [ 86] = 67, [ 97] = 33, [ 98] = 38, [107] = 26,
-    [109] = 42, [111] = 57, [112] = 58, [113] =  4, [115] = 14, [118] = 10,
-    [122] =  7, [123] = 60, [126] = 50, [127] = 12, [129] = 23, [133] = 62,
-    [134] = 21, [137] = 61, [138] = 19, [139] = 22, [141] = 29, [142] = 45,
-    [151] = 66, [153] = 25, [154] = 15, [159] =  1, [160] = 17, [168] = 53,
-    [170] = 35, [172] = 36, [173] = 51, [174] = 40, [175] = 32, [176] = 65,
-    [180] = 55, [192] = 16, [202] =  5, [204] =  6, [205] = 41, [206] =  3,
-    [215] = 47, [223] = 13, [226] =  9, [238] = 11, [240] = 59, [247] = 28,
-    [251] = 54, [252] = 34,
+    [  2] = 46, [  6] = 39, [  9] = 64, [ 27] =  8, [ 29] = 43, [ 36] = 57,
+    [ 39] = 44, [ 42] = 69, [ 45] = 37, [ 51] = 30, [ 52] = 49, [ 59] = 18,
+    [ 67] = 20, [ 68] = 31, [ 71] =  2, [ 72] = 65, [ 73] = 27, [ 80] = 53,
+    [ 81] = 24, [ 85] = 48, [ 86] = 68, [ 97] = 33, [ 98] = 38, [107] = 26,
+    [109] = 42, [110] = 51, [111] = 58, [112] = 59, [113] =  4, [115] = 14,
+    [118] = 10, [122] =  7, [123] = 61, [126] = 50, [127] = 12, [129] = 23,
+    [133] = 63, [134] = 21, [137] = 62, [138] = 19, [139] = 22, [141] = 29,
+    [142] = 45, [151] = 67, [153] = 25, [154] = 15, [159] =  1, [160] = 17,
+    [168] = 54, [170] = 35, [172] = 36, [173] = 52, [174] = 40, [175] = 32,
+    [176] = 66, [180] = 56, [192] = 16, [202] =  5, [204] =  6, [205] = 41,
+    [206] =  3, [215] = 47, [223] = 13, [226] =  9, [238] = 11, [240] = 60,
+    [247] = 28, [251] = 55, [252] = 34,
 };
 /* AUTO-GENERATED-NAME-TABLE-END */
 
@@ -1710,18 +1715,20 @@ chc__parse_type(chc__lex *lx, const chc_alloc *al,
                 return chc__err_set(err, CHC_ERR_TYPE, "Object: expected name");
             }
         } else if (t->kind == CHC_QBIT) {
-            /* QBit(ElementType, N): element float type then positive dimension.
-             * Wire form is Tuple(FixedString(ceil(N/8)) x element_size); keep
-             * the element type as the sole child & stash N for the decoder. */
+            /* QBit(ElementType, N[, S]): element Int8 or float type, positive
+             * dimension, optional stride. Wire form is
+             * Tuple(FixedString(ceil(S/8)) x element_size x N/S); keep element
+             * type as sole child & stash N, S for decoder */
             chc_type *elem = NULL;
             int rc = chc__parse_type(lx, al, whole_start, whole_end, depth + 1, &elem, err);
             if (rc != CHC_OK) { chc_type_destroy(t, al); return rc; }
             rc = chc__type_push_child(al, t, elem, err);
             if (rc != CHC_OK) { chc_type_destroy(elem, al); chc_type_destroy(t, al); return rc; }
-            if (elem->kind != CHC_BFLOAT16 && elem->kind != CHC_FLOAT32 && elem->kind != CHC_FLOAT64) {
+            if (elem->kind != CHC_INT8 && elem->kind != CHC_BFLOAT16
+                && elem->kind != CHC_FLOAT32 && elem->kind != CHC_FLOAT64) {
                 chc_type_destroy(t, al);
                 return chc__err_set(err, CHC_ERR_TYPE,
-                    "QBit: element type must be BFloat16, Float32, or Float64");
+                    "QBit: element type must be Int8, BFloat16, Float32, or Float64");
             }
             chc__tok cm = chc__eat_tok(lx);
             if (cm.kind != CHC__TOK_COMMA) {
@@ -1743,6 +1750,22 @@ chc__parse_type(chc__lex *lx, const chc_alloc *al,
                     (int) num.len, num.start);
             }
             t->qbit.dimension = (size_t) n;
+            t->qbit.stride = (size_t) n;
+            if (chc__peek_tok(lx).kind == CHC__TOK_COMMA) {
+                chc__eat_tok(lx);
+                chc__tok st = chc__eat_tok(lx);
+                int64_t s;
+                /* Same rules as DataTypeQBit, including 1024 group cap */
+                if (st.kind != CHC__TOK_NUMBER || !chc__atoi64(st.start, st.len, &s)
+                    || s <= 0 || s > n || n % s != 0
+                    || (s != n && (s % 8 != 0 || n / s > 1024))) {
+                    chc_type_destroy(t, al);
+                    return chc__err_set(err, CHC_ERR_TYPE,
+                        "QBit: stride out of range: %.*s",
+                        (int) st.len, st.start);
+                }
+                t->qbit.stride = (size_t) s;
+            }
         } else if (chc__kind_is_agg(t->kind)) {
             /* ClickHouse may include a version before an aggregate function name */
             if (chc__peek_tok(lx).kind == CHC__TOK_NUMBER) {
@@ -2229,7 +2252,8 @@ chc__geo_alias(const chc_type *t)
     switch (t->kind) {
     case CHC_POINT:             return &chc__geo_point;
     case CHC_RING:
-    case CHC_LINE_STRING:       return &chc__geo_ring;
+    case CHC_LINE_STRING:
+    case CHC_MULTI_POINT:       return &chc__geo_ring;
     case CHC_POLYGON:
     case CHC_MULTI_LINE_STRING: return &chc__geo_polygon;
     case CHC_MULTI_POLYGON:     return &chc__geo_multi_polygon;
@@ -2479,18 +2503,19 @@ chc__col_read(chc_in *in, const chc_type *t,
         return chc__col_read_tuple(in, t, n_rows, NULL, out, err);
 
     case CHC_QBIT: {
-        /* Wire form is Tuple(FixedString(ceil(N/8)) x element_size): one
-         * bit-plane column per element bit, MSB plane first. */
-        size_t bits = chc_type_qbit_element_size(t);
-        size_t bytes_per_plane = (t->qbit.dimension + 7) / 8;
+        /* Wire form is Tuple(FixedString(ceil(S/8)) x element_size x N/S):
+         * per stride group, one bit-plane column per element bit, MSB first */
+        size_t planes = chc_type_qbit_element_size(t)
+                      * (t->qbit.dimension / t->qbit.stride);
+        size_t bytes_per_plane = (t->qbit.stride + 7) / 8;
         chc_column *c = chc__calloc(al, sizeof *c, err);
         if (!c) return CHC_ERR_OOM;
         c->layout = CHC_COL_TUPLE;
         c->n_rows = n_rows;
-        c->tuple.children = chc__calloc(al, bits * sizeof *c->tuple.children, err);
+        c->tuple.children = chc__calloc(al, planes * sizeof *c->tuple.children, err);
         if (!c->tuple.children) { chc__column_destroy(c, al); return CHC_ERR_OOM; }
-        c->tuple.arity = bits;
-        for (size_t i = 0; i < bits; i++) {
+        c->tuple.arity = planes;
+        for (size_t i = 0; i < planes; i++) {
             int rc = chc__col_read_fixed(in, bytes_per_plane, n_rows,
                                          &c->tuple.children[i], err);
             if (rc != CHC_OK) { chc__column_destroy(c, al); return rc; }
@@ -2617,6 +2642,7 @@ chc__col_read(chc_in *in, const chc_type *t,
     case CHC_POINT:
     case CHC_RING:
     case CHC_LINE_STRING:
+    case CHC_MULTI_POINT:
     case CHC_POLYGON:
     case CHC_MULTI_LINE_STRING:
     case CHC_MULTI_POLYGON:
@@ -3324,11 +3350,12 @@ chc__col_write(chc_io *io, const chc_column *c, const chc_type *t, chc_err *err)
         return CHC_OK;
 
     case CHC_QBIT: {
-        size_t bits = chc_type_qbit_element_size(t);
-        if (c->layout != CHC_COL_TUPLE || c->tuple.arity != bits)
+        size_t planes = chc_type_qbit_element_size(t)
+                      * (t->qbit.dimension / t->qbit.stride);
+        if (c->layout != CHC_COL_TUPLE || c->tuple.arity != planes)
             return chc__col_write_mismatch(err, t);
-        size_t bytes_per_plane = (chc_type_qbit_dimension(t) + 7) / 8;
-        for (size_t i = 0; i < bits; i++) {
+        size_t bytes_per_plane = (t->qbit.stride + 7) / 8;
+        for (size_t i = 0; i < planes; i++) {
             const chc_column *pl = c->tuple.children[i];
             if (pl->layout != CHC_COL_FIXED) return chc__col_write_mismatch(err, t);
             if (c->n_rows) {
@@ -3380,6 +3407,7 @@ chc__col_write(chc_io *io, const chc_column *c, const chc_type *t, chc_err *err)
     case CHC_POINT:
     case CHC_RING:
     case CHC_LINE_STRING:
+    case CHC_MULTI_POINT:
     case CHC_POLYGON:
     case CHC_MULTI_LINE_STRING:
     case CHC_MULTI_POLYGON:

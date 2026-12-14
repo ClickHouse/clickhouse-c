@@ -712,6 +712,24 @@ test_write_linestring(void)
         "3\t21");
 }
 
+static void
+test_write_multipoint(void)
+{
+    current_test = "write_multipoint";
+    /* Rows: [(1,2)], [], [(3,4),(5,6)] */
+    uint64_t offs[3] = { 1, 1, 3 };
+    double xs[3] = { 1.0, 3.0, 5.0 };
+    double ys[3] = { 2.0, 4.0, 6.0 };
+    chc_column cx = chc_build_fixed(xs, sizeof xs[0], 3);
+    chc_column cy = chc_build_fixed(ys, sizeof ys[0], 3);
+    chc_column *kids[2] = { &cx, &cy };
+    chc_column pt = chc_build_tuple(kids, 2);
+    chc_column mp = chc_build_array(offs, 3, &pt);
+    run_column_roundtrip(current_test, "mp", "MultiPoint", &mp,
+        "SELECT groupArray(length(mp)), toTypeName(any(mp)) FROM table",
+        "[1,0,2]\tMultiPoint");
+}
+
 /* Builder path: differing row counts append fine; mismatch surfaces at write. */
 static void
 test_builder_guards(void)
@@ -821,6 +839,7 @@ int main(void)
     test_write_long_enum();
     test_write_point();
     test_write_linestring();
+    test_write_multipoint();
     test_builder_guards();
     test_write_cols_direct();
     if (fail_count) {
