@@ -666,31 +666,70 @@ chc__strdup(const chc_alloc *al, const char *s, size_t n, chc_err *err)
     return p;
 }
 
-/* Copy a quoted identifier body (between the outer quote chars), resolving
- * the two escape forms ClickHouse's lexer accepts: a doubled quote stands
- * for one literal quote (`` `` `` -> `` ` ``, `""` -> `"`), & `\X` keeps X
- * verbatim. n is an upper bound; the resolved length is returned via
- * *out_len. */
+static int
+chc__hex_digit(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    c |= 0x20;
+    return c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+}
+
+/* Decode quoted body as ClickHouse's readQuotedStringWithSQLStyle does:
+ * doubled quote is one quote, `\xHH` is a byte, `\N` is nothing, C escapes
+ * decode, backslash stays before other non-control chars except \ ' " ` / =
+ * Writes to out when non-NULL, returns decoded length, never more than n */
+static size_t
+chc__unescape(const char *s, size_t n, char quote, char *out)
+{
+    size_t o = 0;
+    for (size_t i = 0; i < n; i++) {
+        char c = s[i];
+        if (c == quote && i + 1 < n && s[i + 1] == quote) {
+            i++;
+        } else if (c == '\\' && i + 1 < n) {
+            c = s[++i];
+            int hi, lo;
+            if (c == 'x' && i + 2 < n && (hi = chc__hex_digit(s[i + 1])) >= 0
+                && (lo = chc__hex_digit(s[i + 2])) >= 0) {
+                c = (char) (hi << 4 | lo);
+                i += 2;
+            } else if (c == 'N') {
+                continue;
+            } else {
+                switch (c) {
+                case 'a': c = '\a'; break;
+                case 'b': c = '\b'; break;
+                case 'e': c = '\x1B'; break;
+                case 'f': c = '\f'; break;
+                case 'n': c = '\n'; break;
+                case 'r': c = '\r'; break;
+                case 't': c = '\t'; break;
+                case 'v': c = '\v'; break;
+                case '0': c = '\0'; break;
+                case '\\': case '\'': case '"': case '`': case '/': case '=': break;
+                default:
+                    if ((unsigned char) c >= 0x20) {
+                        if (out) out[o] = '\\';
+                        o++;
+                    }
+                }
+            }
+        }
+        if (out) out[o] = c;
+        o++;
+    }
+    return o;
+}
+
+/* Copy quoted body (between outer quote chars) with escapes resolved */
 static char *
 chc__strdup_unquote(const chc_alloc *al, const char *s, size_t n, char quote,
                     size_t *out_len, chc_err *err)
 {
-    /* n is an upper bound; escapes shrink it */
-    size_t o = 0;
-    for (size_t i = 0; i < n; i++) {
-        if (s[i] == '\\' && i + 1 < n) { i++; o++; continue; }
-        if (s[i] == quote && i + 1 < n && s[i + 1] == quote) { i++; o++; continue; }
-        o++;
-    }
+    size_t o = chc__unescape(s, n, quote, NULL);
     char *p = chc__alloc(al, o + 1, err);
     if (!p) return NULL;
-    size_t j = 0;
-    for (size_t i = 0; i < n; i++) {
-        char c = s[i];
-        if (c == '\\' && i + 1 < n) { p[j++] = s[++i]; continue; }
-        if (c == quote && i + 1 < n && s[i + 1] == quote) { p[j++] = quote; i++; continue; }
-        p[j++] = c;
-    }
+    chc__unescape(s, n, quote, p);
     p[o] = '\0';
     *out_len = o;
     return p;
@@ -1188,8 +1227,7 @@ chc_type_decimal_precision(const chc_type *t)
 /* -------- type parser ---------- */
 
 /* Tokens & lexer for printable ClickHouse type names. The parser is
- * recursive on '(' / ')' / ','; single-quoted parameter strings carry no
- * escapes. */
+ * recursive on '(' / ')' / ',' */
 typedef enum {
     CHC__TOK_EOS = 0, CHC__TOK_NAME, CHC__TOK_NUMBER, CHC__TOK_STRING,
     CHC__TOK_LPAREN, CHC__TOK_RPAREN, CHC__TOK_COMMA, CHC__TOK_EQ,
@@ -1200,9 +1238,8 @@ typedef struct {
     chc__tok_kind kind;
     const char   *start;
     size_t        len;
-    /* For CHC__TOK_NAME: 0 = bare identifier; '`' or '"' = quoted, & start/len
-     * span the body between the outer quotes (still raw -- doubled-quote &
-     * backslash escapes are resolved when copied out). */
+    /* 0 for bare identifier, else quote char; start/len span raw body
+     * between outer quotes, escapes resolved by chc__strdup_unquote */
     char          quote;
 } chc__tok;
 
@@ -1211,6 +1248,21 @@ typedef struct {
     chc__tok    peeked;
     bool        has_peek;
 } chc__lex;
+
+/* Advance to closing quote q, skipping doubled quotes & backslash escapes */
+static bool
+chc__scan_quoted(chc__lex *lx, char q)
+{
+    while (lx->cur < lx->end) {
+        char d = *lx->cur;
+        if (d == '\\' || (d == q && lx->cur + 1 < lx->end && lx->cur[1] == q))
+            lx->cur++;
+        else if (d == q)
+            return true;
+        if (lx->cur < lx->end) lx->cur++;
+    }
+    return false;
+}
 
 static chc__tok
 chc__next_tok(chc__lex *lx)
@@ -1223,44 +1275,13 @@ chc__next_tok(chc__lex *lx)
         if (c == ')') { lx->cur++; return (chc__tok){CHC__TOK_RPAREN, st, 1, 0}; }
         if (c == ',') { lx->cur++; return (chc__tok){CHC__TOK_COMMA, st, 1, 0}; }
         if (c == '=') { lx->cur++; return (chc__tok){CHC__TOK_EQ, st, 1, 0}; }
-        if (c == '\'') {
-            /* single-quoted string; type names carry no escapes, so accept
-             * anything up to the next quote. */
+        if (c == '\'' || c == '`' || c == '"') {
             lx->cur++;
             const char *body = lx->cur;
-            while (lx->cur < lx->end && *lx->cur != '\'') lx->cur++;
-            if (lx->cur >= lx->end) return (chc__tok){CHC__TOK_INVALID, st, 0, 0};
-            size_t blen = (size_t) (lx->cur - body);
-            lx->cur++;                                     /* eat closing ' */
-            return (chc__tok){CHC__TOK_STRING, body, blen, 0};
-        }
-        if (c == '`' || c == '"') {
-            /* Quoted identifier: doubled quote (`` `` `` or `""`) &
-             * backslash-escapes are skipped during scanning, resolved at
-             * copy time -- same rule as the ClickHouse SQL lexer. */
-            char q = c;
-            lx->cur++;
-            const char *body = lx->cur;
-            while (lx->cur < lx->end) {
-                char d = *lx->cur;
-                if (d == '\\') {
-                    lx->cur++;
-                    if (lx->cur < lx->end) lx->cur++;
-                    continue;
-                }
-                if (d == q) {
-                    if (lx->cur + 1 < lx->end && lx->cur[1] == q) {
-                        lx->cur += 2;
-                        continue;
-                    }
-                    break;
-                }
-                lx->cur++;
-            }
-            if (lx->cur >= lx->end) return (chc__tok){CHC__TOK_INVALID, st, 0, 0};
+            if (!chc__scan_quoted(lx, c)) return (chc__tok){CHC__TOK_INVALID, st, 0, 0};
             size_t blen = (size_t) (lx->cur - body);
             lx->cur++;                                     /* eat closing quote */
-            return (chc__tok){CHC__TOK_NAME, body, blen, q};
+            return (chc__tok){c == '\'' ? CHC__TOK_STRING : CHC__TOK_NAME, body, blen, c};
         }
         if (isalpha((unsigned char) c) || c == '_') {
             while (lx->cur < lx->end) {
@@ -1439,8 +1460,7 @@ chc__skip_params(chc__lex *lx)
     while (lx->cur < lx->end) {
         char c = *lx->cur++;
         if (c == '\'' || c == '`' || c == '"') {
-            while (lx->cur < lx->end && *lx->cur != c) lx->cur++;
-            if (lx->cur == lx->end) return false;
+            if (!chc__scan_quoted(lx, c)) return false;
             lx->cur++;
         } else if (c == '(')
             depth++;
@@ -1474,7 +1494,7 @@ chc__type_push_enum(const chc_alloc *al, chc_type *parent,
                     const char *name, size_t name_len, int64_t value,
                     chc_err *err)
 {
-    char *nm = chc__strdup(al, name, name_len, err);
+    char *nm = chc__strdup_unquote(al, name, name_len, '\'', &name_len, err);
     if (!nm) return CHC_ERR_OOM;
     size_t n = parent->enum_.n;
     void *arr = chc__realloc(al, parent->enum_.items,
@@ -1659,8 +1679,9 @@ chc__parse_type(chc__lex *lx, const chc_alloc *al,
                     (int) num.len, num.start);
             }
             t->decimal.scale = (int) scale;
-        } else if (t->kind == CHC_DATETIME64 || t->kind == CHC_TIME64) {
-            if (chc__peek_tok(lx).kind != CHC__TOK_RPAREN) {
+        } else if (chc__kind_has_tz(t->kind)) {
+            bool scaled = t->kind != CHC_DATETIME;
+            if (scaled && chc__peek_tok(lx).kind != CHC__TOK_RPAREN) {
                 chc__tok num = chc__eat_tok(lx);
                 if (num.kind != CHC__TOK_NUMBER) {
                     chc_type_destroy(t, al);
@@ -1676,26 +1697,18 @@ chc__parse_type(chc__lex *lx, const chc_alloc *al,
                 }
                 t->temporal.scale = (int) scale;
             }
-            if (chc__peek_tok(lx).kind == CHC__TOK_COMMA) {
-                chc__eat_tok(lx);
+            if (!scaled || chc__peek_tok(lx).kind == CHC__TOK_COMMA) {
+                if (scaled) chc__eat_tok(lx);
                 chc__tok s = chc__eat_tok(lx);
                 if (s.kind != CHC__TOK_STRING) {
                     chc_type_destroy(t, al);
-                    return chc__err_set(err, CHC_ERR_TYPE, "DateTime64: expected tz");
+                    return chc__err_set(err, CHC_ERR_TYPE, "%s: expected tz",
+                                        scaled ? "DateTime64" : "DateTime");
                 }
-                t->temporal.tz = chc__strdup(al, s.start, s.len, err);
+                t->temporal.tz = chc__strdup_unquote(al, s.start, s.len, s.quote,
+                                                     &t->temporal.tz_len, err);
                 if (!t->temporal.tz) { chc_type_destroy(t, al); return CHC_ERR_OOM; }
-                t->temporal.tz_len = s.len;
             }
-        } else if (t->kind == CHC_DATETIME) {
-            chc__tok s = chc__eat_tok(lx);
-            if (s.kind != CHC__TOK_STRING) {
-                chc_type_destroy(t, al);
-                return chc__err_set(err, CHC_ERR_TYPE, "DateTime: expected tz");
-            }
-            t->temporal.tz = chc__strdup(al, s.start, s.len, err);
-            if (!t->temporal.tz) { chc_type_destroy(t, al); return CHC_ERR_OOM; }
-            t->temporal.tz_len = s.len;
         } else if (t->kind == CHC_JSON) {
             /* JSON options affect server storage but not JSON sent as strings */
             if (!chc__skip_params(lx)) {
